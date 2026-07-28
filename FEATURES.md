@@ -52,8 +52,8 @@ is the `packer-cli` module (✅).
 
 | # | Feature | Status | Module | Notes |
 |---|---------|--------|--------|-------|
-| B1 | **SO Protection** | ⬜ | shell-native | encrypt/pack app `.so`, decrypt on load |
-| B2 | **SO Anti-theft** | ⬜ | shell-native | bind `.so` to app signature/pkg |
+| B1 | **SO Protection** | ✅ | packer-core + native | encrypt app `.so`; native `android_dlopen_ext` hook (in libnativeloader) loads plaintext from a memfd via `ANDROID_DLEXT_USE_LIBRARY_FD`. Device-verified: `SO decrypt-load: librtmp-jni.so`, loads with no UnsatisfiedLinkError |
+| B2 | **SO Anti-theft** | ✅ | packer-core + stub | SO key = SHA-256(DEK‖"cyberarmor-so"‖runtime-certSha256) — a lifted or re-signed `.so` won't decrypt |
 | B3 | **Anti-Ptrace Injection** | ✅ | shell-native | ART-safe: `PR_SET_DUMPABLE(0)` + off-main-thread TracerPid poller (opt-in; disables native tombstones) |
 | B4 | **Anti Reverse Engineering Tools** | ✅ | shell-native | Frida/Xposed/GDB detection |
 
@@ -61,6 +61,7 @@ is the `packer-cli` module (✅).
 
 | # | Feature | Status | Module | Notes |
 |---|---------|--------|--------|-------|
+| — | **Custom-Application swap** (infra) | ✅ | stub | `StubApp` re-creates the app's real Application and swaps every ActivityThread/LoadedApk reference **in onCreate** (after makeApplication finalizes) so `getApplication()` resolves — required for Hilt/Dagger apps. Device-verified on CSM (Hilt) |
 | C1 | **Repackaging Prevention** | ✅ | stub + signer | re-sign + runtime cert enforcement |
 | C2 | **Signature Verification** | ✅ | stub | runtime cert SHA-256 vs baked-in |
 | C3 | **File Integrity Verification** | ✅ | stub | SHA-256 of payload checked at boot |

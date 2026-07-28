@@ -29,6 +29,7 @@
 #include <sys/syscall.h>
 #include <sys/system_properties.h>
 #include <android/log.h>
+#include <android/dlext.h>
 
 #define LOG_TAG "CyberArmor"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -406,6 +407,73 @@ Java_com_cyberarmor_stub_StubApp_nativeInstallAssetHook(JNIEnv* env, jclass) {
         return JNI_FALSE;
     }
     LOGI("asset hook installed (transparent decryption)");
+    return JNI_TRUE;
+}
+
+// ---- B1/B2 transparent SO protection ----------------------------------------
+// The app's System.loadLibrary -> libnativeloader -> android_dlopen_ext. We hook that GOT slot:
+// for a protected lib we decrypt (Java-provided plaintext) to a memfd and load it via
+// ANDROID_DLEXT_USE_LIBRARY_FD, so the plaintext `.so` never touches disk.
+namespace {
+std::map<std::string, std::vector<uint8_t>>* g_protectedSo = nullptr;
+using DlopenExtFn = void* (*)(const char*, int, const android_dlextinfo*);
+DlopenExtFn g_realDlopenExt = nullptr;
+
+const char* baseName(const char* path) {
+    const char* s = strrchr(path, '/');
+    return s ? s + 1 : path;
+}
+
+void* myDlopenExt(const char* filename, int flags, const android_dlextinfo* extinfo) {
+    if (filename && g_protectedSo && g_realDlopenExt) {
+        auto it = g_protectedSo->find(baseName(filename));
+        if (it != g_protectedSo->end()) {
+            const std::vector<uint8_t>& data = it->second;
+            int fd = static_cast<int>(syscall(SYS_memfd_create, "ca-so", 0));
+            if (fd >= 0) {
+                (void)!write(fd, data.data(), data.size());
+                android_dlextinfo info{};
+                if (extinfo) info = *extinfo;        // preserve caller's namespace/flags
+                info.flags |= ANDROID_DLEXT_USE_LIBRARY_FD;
+                info.library_fd = fd;
+                void* h = g_realDlopenExt(filename, flags, &info);
+                if (h) { LOGI("SO decrypt-load: %s", baseName(filename)); return h; }
+            }
+        }
+    }
+    return g_realDlopenExt ? g_realDlopenExt(filename, flags, extinfo) : nullptr;
+}
+
+struct ModHook { const char* mod; const HookReq* reqs; int n; };
+int modHookCb(struct dl_phdr_info* info, size_t, void* data) {
+    auto* m = reinterpret_cast<ModHook*>(data);
+    const char* nm = info->dlpi_name ? info->dlpi_name : "";
+    if (strstr(nm, m->mod)) hookModule(info, m->reqs, m->n);
+    return 0;
+}
+} // namespace
+
+JNIEXPORT void JNICALL
+Java_com_cyberarmor_stub_StubApp_nativeRegisterProtectedSo(JNIEnv* env, jclass, jstring name, jbyteArray data) {
+    if (!g_protectedSo) g_protectedSo = new std::map<std::string, std::vector<uint8_t>>();
+    const char* c = env->GetStringUTFChars(name, nullptr);
+    std::string fn(c ? c : "");
+    if (c) env->ReleaseStringUTFChars(name, c);
+    jsize n = env->GetArrayLength(data);
+    std::vector<uint8_t> v(static_cast<size_t>(n));
+    if (n > 0) env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(v.data()));
+    (*g_protectedSo)[fn] = std::move(v);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_cyberarmor_stub_StubApp_nativeInstallSoHook(JNIEnv*, jclass) {
+    g_realDlopenExt = reinterpret_cast<DlopenExtFn>(dlsym(RTLD_DEFAULT, "android_dlopen_ext"));
+    if (!g_realDlopenExt) g_realDlopenExt = reinterpret_cast<DlopenExtFn>(symFrom("libdl", "android_dlopen_ext"));
+    if (!g_realDlopenExt) { LOGW("SO hook: android_dlopen_ext not found"); return JNI_FALSE; }
+    HookReq req{"android_dlopen_ext", reinterpret_cast<void*>(&myDlopenExt)};
+    ModHook mh{"libnativeloader", &req, 1};
+    dl_iterate_phdr(modHookCb, &mh);
+    LOGI("SO hook installed (android_dlopen_ext in libnativeloader)");
     return JNI_TRUE;
 }
 

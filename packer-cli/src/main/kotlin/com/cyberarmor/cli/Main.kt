@@ -44,6 +44,10 @@ class Harden : CliktCommand(name = "harden") {
         "--protect-asset",
         help = "glob of assets to encrypt, e.g. assets/config/*.json (repeatable)",
     ).multiple()
+    private val protectSo by option(
+        "--protect-so",
+        help = "encrypt the app's own native libraries (transparent in-memory load)",
+    ).flag(default = false)
 
     override fun run() {
         val shells = buildMap {
@@ -82,6 +86,7 @@ class Harden : CliktCommand(name = "harden") {
                 signing = signing,
                 protection = protection,
                 protectedAssetGlobs = protectAsset,
+                protectNativeLibs = protectSo,
                 keepWorkDir = keepWork,
                 workDir = if (keepWork) File("work/cli") else null,
             ),

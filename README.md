@@ -150,6 +150,7 @@ cyberarmor -i <input.apk> -o <output.apk> [options]
 | `--ks-alias <alias>` | key alias |
 | `--protection <profile>` | `default` (recommended) · `strict` · `none`. See below |
 | `--protect-asset <glob>` | encrypt matching assets, transparently decrypted at runtime. Repeatable. e.g. `--protect-asset "assets/config/keys.json"` |
+| `--protect-so` | encrypt the app's own native libraries; transparently decrypted + loaded in memory, key bound to the signing cert |
 | `--anti-ptrace` | opt-in: block/detect ptrace (ART-safe; disables native crash tombstones) |
 | `--root-detection` | opt-in: refuse to run on rooted/Magisk devices |
 | `--emulator-detection` | opt-in: refuse to run on emulators |
@@ -278,11 +279,13 @@ anti-debug, anti-Frida/Xposed, `FLAG_SECURE` screen-capture prevention, anti-hij
 Transparent asset encryption (native `AssetManager` hook), root/emulator/double-open/accessibility
 detection (opt-in), ART-safe anti-ptrace (opt-in), PLT/GOT hooker, log-leak prevention.
 
-### ⬜ Phase 3b — Heavy obfuscation (next)
-- **String encryption (A2)** — DEX-instruction rewrite: `const-string` → decrypt call.
-- **SO protection / anti-theft (B1/B2)** — encrypt the app's own `.so`; native in-memory loader (`memfd` + `android_dlopen_ext`), bound to the signing cert.
-- **Local files protection (D2)** — runtime encryption for app-private storage / SharedPreferences.
-- **Transparent asset hook hardening** — multi-Android-version validation of the libandroidfw ABI coupling.
+### 🟡 Phase 3b — Heavy obfuscation (in progress)
+- ✅ **SO protection / anti-theft (B1/B2)** — encrypt the app's own `.so`; native in-memory
+  loader (`memfd` + `android_dlopen_ext` hook), bound to the signing cert. Device-verified
+  (`--protect-so`). Also landed: a robust custom-Application swap (Hilt/Dagger apps).
+- ⬜ **String encryption (A2)** — DEX-instruction rewrite: `const-string` → decrypt call.
+- ⬜ **Local files protection (D2)** — runtime encryption for app-private storage / SharedPreferences.
+- ⬜ **Transparent asset/SO hook hardening** — multi-Android-version validation of the libandroidfw ABI coupling.
 
 ### 🧊 Phase 4 — VMP tier (long-horizon R&D)
 DEX VMP, lifecycle/registered-class VMP, Dex2C, QDEX, Dex Shadow, full/custom VMP, and

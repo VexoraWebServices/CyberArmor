@@ -23,6 +23,7 @@ import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 
 import javax.crypto.Cipher;
@@ -55,6 +56,8 @@ public final class StubApp extends Application {
     private static native byte[] nativeKek();
     private static native void nativeRegisterProtectedAsset(String name, byte[] plaintext);
     private static native boolean nativeInstallAssetHook();
+    private static native void nativeRegisterProtectedSo(String name, byte[] plaintext);
+    private static native boolean nativeInstallSoHook();
 
     /** Per-build unique fingerprint (C4); apps may read via StubApp.fingerprint(). */
     private static volatile String sFingerprint = "";
@@ -62,6 +65,8 @@ public final class StubApp extends Application {
 
     /** Key for D1 protected assets, set after DEK unwrap; used by CyberArmorAssets. */
     static volatile byte[] sAssetKey;
+    /** The unwrapped DEX data key, kept to derive the cert-bound SO key (B1/B2). */
+    private static volatile byte[] sDek;
 
     private Application realApp;
     private boolean screenCapturePrevention;
@@ -90,12 +95,19 @@ public final class StubApp extends Application {
             // before app code runs, so the app's own AssetManager.open() sees plaintext.
             installProtectedAssets(base, g);
 
+            // B1/B2: decrypt the app's native libs and install the loader hook before app code
+            // can call System.loadLibrary.
+            installProtectedSo(base, g);
+
             // E8: silence logcat only after guard decisions are made (which may log).
             if (flag(g, "guard.logSuppression")) nativeSuppressLogs();
 
             String originalAppClass = g.getProperty("cyberarmor.originalApplication", "");
             if (originalAppClass != null && !originalAppClass.isEmpty()) {
-                realApp = instantiateRealApp(base, originalAppClass);
+                // Create + attach the real Application now, but defer the ActivityThread swap to
+                // onCreate(): makeApplication() sets mApplication = this stub AFTER attachBaseContext
+                // returns, so swapping here would be overwritten.
+                realApp = createRealApp(base, originalAppClass);
             }
         } catch (Throwable t) {
             throw new RuntimeException("CyberArmor bootstrap failed", t);
@@ -105,6 +117,10 @@ public final class StubApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        // Swap the stub for the real Application now that makeApplication() has finalized its
+        // references — so getApplication()/getApplicationContext() return the real app (frameworks
+        // like Hilt assert on this), then run the app's own onCreate.
+        if (realApp != null) swapInRealApp(realApp);
         Application effective = (realApp != null) ? realApp : this;
         if (screenCapturePrevention || antiHijacking) applyWindowGuards(effective);
         if (realApp != null) realApp.onCreate();
@@ -232,6 +248,72 @@ public final class StubApp extends Application {
         if (any) nativeInstallAssetHook();
     }
 
+    // B1/B2: decrypt the app's own native libs (cert-bound key) and install the loader hook so
+    // System.loadLibrary transparently loads them from memory. Reads the on-disk ciphertext from
+    // the APK's own lib/<primary-abi>/ entries.
+    private void installProtectedSo(Context ctx, Properties g) {
+        String list = g.getProperty("guard.protectedSo", "");
+        if (list.isEmpty() || sDek == null) return;
+        try {
+            byte[] soKey = deriveKey(sDek, "cyberarmor-so", getRuntimeCertSha256(ctx));
+            String[] abis = Build.SUPPORTED_ABIS;
+            String abi = (abis != null && abis.length > 0) ? abis[0] : "arm64-v8a";
+            java.util.zip.ZipFile zip = new java.util.zip.ZipFile(ctx.getApplicationInfo().sourceDir);
+            try {
+                boolean any = false;
+                for (String name : list.split(",")) {
+                    if (name.isEmpty()) continue;
+                    java.util.zip.ZipEntry e = zip.getEntry("lib/" + abi + "/" + name);
+                    if (e == null) continue;
+                    byte[] enc = readStream(zip.getInputStream(e));
+                    nativeRegisterProtectedSo(name, aesGcmDecrypt(soKey, enc));
+                    any = true;
+                }
+                if (any) nativeInstallSoHook();
+            } finally {
+                zip.close();
+            }
+        } catch (Throwable t) {
+            android.util.Log.w("CyberArmor", "SO protection init failed");
+        }
+    }
+
+    private static String getRuntimeCertSha256(Context ctx) {
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            String pkg = ctx.getPackageName();
+            Signature[] sigs;
+            if (Build.VERSION.SDK_INT >= 28) {
+                PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+                sigs = pi.signingInfo.getApkContentsSigners();
+            } else {
+                @SuppressWarnings("deprecation")
+                PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
+                sigs = pi.signatures;
+            }
+            if (sigs != null && sigs.length > 0) return sha256Hex(sigs[0].toByteArray());
+        } catch (Throwable ignored) { }
+        return "";
+    }
+
+    private static byte[] deriveKey(byte[] dek, String label, String certSha) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        md.update(dek);
+        md.update(label.getBytes("US-ASCII"));
+        md.update(certSha.getBytes("US-ASCII"));
+        return md.digest();
+    }
+
+    private static byte[] readStream(InputStream in) throws Exception {
+        try (InputStream s = in) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = s.read(buf)) != -1) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        }
+    }
+
     // ---- decryption (mirror of packer-core DexPayload / AesGcm) --------------
 
     private static List<byte[]> decryptPayload(byte[] payload, byte[] kek) throws Exception {
@@ -241,6 +323,7 @@ public final class StubApp extends Application {
         byte[] body = new byte[in.readInt()]; in.readFully(body);
 
         byte[] dek = aesGcmDecrypt(kek, wrappedDek);
+        sDek = dek;
         // D1: derive the asset key the packer used = SHA-256(DEK || "cyberarmor-assets").
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         md.update(dek);
@@ -310,26 +393,46 @@ public final class StubApp extends Application {
 
     // ---- real Application re-creation via ActivityThread -------------------
 
-    @SuppressWarnings("unchecked")
-    private Application instantiateRealApp(Context base, String className) throws Exception {
+    /** Instantiate the app's real Application and attach the base context (no swap yet). */
+    private Application createRealApp(Context base, String className) throws Exception {
         Class<?> realClass = base.getClassLoader().loadClass(className);
         Application app = (Application) realClass.newInstance();
-
-        Object activityThread = currentActivityThread();
-        Object boundData = field(activityThread, "mBoundApplication");
-        Object loadedApk = field(boundData, "info");                 // LoadedApk
-
         Method attach = Application.class.getDeclaredMethod("attach", Context.class);
         attach.setAccessible(true);
         attach.invoke(app, base);
-
-        setField(loadedApk, "mApplication", app);
-        setField(activityThread, "mInitialApplication", app);
-
-        List<Application> all = (List<Application>) field(activityThread, "mAllApplications");
-        all.remove(this);
-        all.add(app);
         return app;
+    }
+
+    /** Point every ActivityThread/LoadedApk reference at the real app so getApplication() resolves. */
+    @SuppressWarnings("unchecked")
+    private void swapInRealApp(Application app) {
+        try {
+            Object activityThread = currentActivityThread();
+            Object loadedApk = field(field(activityThread, "mBoundApplication"), "info");
+            setField(loadedApk, "mApplication", app);
+            setField(activityThread, "mInitialApplication", app);
+
+            // Activities resolve getApplication() from the LoadedApk cached in mPackages /
+            // mResourcePackages — patch every cached instance for this package.
+            for (String mapField : new String[] {"mPackages", "mResourcePackages"}) {
+                try {
+                    Map<?, ?> pkgs = (Map<?, ?>) field(activityThread, mapField);
+                    for (Object ref : pkgs.values()) {
+                        Object apk = (ref instanceof java.lang.ref.Reference)
+                                ? ((java.lang.ref.Reference<?>) ref).get() : ref;
+                        if (apk == null) continue;
+                        Object current = field(apk, "mApplication");
+                        if (current == this || current == null) setField(apk, "mApplication", app);
+                    }
+                } catch (Throwable ignored) { }
+            }
+
+            List<Application> all = (List<Application>) field(activityThread, "mAllApplications");
+            all.remove(this);
+            all.add(app);
+        } catch (Throwable t) {
+            throw new RuntimeException("CyberArmor app swap failed", t);
+        }
     }
 
     private static Object currentActivityThread() throws Exception {

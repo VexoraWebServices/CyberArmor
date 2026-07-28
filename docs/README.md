@@ -43,6 +43,7 @@ protection (`--protect-asset`) is independent of the profile.
 
 | Doc | Description |
 |-----|-------------|
+| [SO protection & anti-theft (B1/B2)](features/so-protection.md) | Encrypt the app's own `.so`; transparent in-memory load via `android_dlopen_ext` hook, cert-bound key (opt-in `--protect-so`) |
 | [Anti-ptrace (B3)](features/anti-ptrace.md) | ART-safe: `PR_SET_DUMPABLE(0)` + off-main-thread TracerPid poller (opt-in) |
 | [Anti reverse-engineering tools (B4)](features/anti-reverse-tools.md) | Detect Frida / Xposed / GDB by mapped libraries and files |
 

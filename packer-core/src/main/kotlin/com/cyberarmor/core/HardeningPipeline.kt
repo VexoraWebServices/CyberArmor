@@ -72,6 +72,23 @@ class HardeningPipeline(
                 steps += StepReport("protect-assets", "${protectedNames.size} asset(s) encrypted")
             }
 
+            // 2c. B1/B2 SO Protection: encrypt the app's own native libs with a cert-bound key.
+            // The on-disk ciphertext stays at lib/<abi>/<name> (so the loader still finds a file);
+            // the shell decrypts it to an anonymous fd via the android_dlopen_ext hook at load time.
+            val certSha = config.signing?.let { CertFingerprint.sha256Hex(it) } // C2 (also SO binding)
+            val soKey = deriveSoKey(dek, certSha)
+            val soStored = LinkedHashMap<String, ByteArray>() // lib/<abi>/<name> -> ciphertext
+            val soNames = LinkedHashSet<String>()             // protected lib basenames
+            if (config.protectNativeLibs) {
+                readNativeLibs(config.inputApk).forEach { (entry, bytes) ->
+                    soStored[entry] = AesGcm.encrypt(soKey, bytes)
+                    soNames += entry.substringAfterLast('/')
+                }
+                if (soNames.isNotEmpty()) {
+                    steps += StepReport("protect-so", "${soStored.size} lib(s), ${soNames.size} unique: ${soNames.joinToString(",")}")
+                }
+            }
+
             // 3. Patch the manifest (binary AXML) to boot into the stub.
             val patched = BinaryXml.setApplicationName(manifestBytes, config.stubApplicationClass)
             steps += StepReport(
@@ -84,7 +101,6 @@ class HardeningPipeline(
             val p = config.protection
             val fingerprint = UUID.randomUUID().toString() // C4 unique file fingerprint
             val payloadSha = CertFingerprint.sha256Hex(payload) // C3 integrity
-            val certSha = config.signing?.let { CertFingerprint.sha256Hex(it) } // C2
             val propsBytes = buildString {
                 appendLine("cyberarmor.version=1")
                 appendLine("cyberarmor.originalApplication=${patched.originalApplicationClass ?: ""}")
@@ -106,6 +122,7 @@ class HardeningPipeline(
                 appendLine("guard.accessibilityDetection=${p.accessibilityDetection}")
                 appendLine("guard.logSuppression=${p.logSuppression}")
                 appendLine("guard.protectedAssets=${protectedNames.joinToString(",")}")
+                appendLine("guard.protectedSo=${soNames.joinToString(",")}")
             }.toByteArray()
             steps += StepReport(
                 "guard",
@@ -124,7 +141,7 @@ class HardeningPipeline(
                 putAll(encAssets)
             }
             val stored = config.nativeShells.mapKeys { (abi, _) -> "lib/$abi/libcyberarmor.so" }
-                .mapValues { (_, so) -> so.readBytes() }
+                .mapValues { (_, so) -> so.readBytes() } + soStored // encrypted app libs replace originals
 
             val unsigned = work.resolve("hardened-unsigned.apk")
             repackager.repackage(
@@ -231,4 +248,32 @@ class HardeningPipeline(
     private fun deriveAssetKey(dek: ByteArray): ByteArray =
         MessageDigest.getInstance("SHA-256")
             .digest(dek + "cyberarmor-assets".toByteArray(Charsets.US_ASCII))
+
+    /**
+     * SO key = SHA-256(DEK || "cyberarmor-so" || certSha256). Binding to the signing cert makes a
+     * lifted `.so` useless in a differently-signed app (B2 anti-theft). The stub derives the same
+     * using the runtime cert hash — a re-signed (repackaged) app produces a different key.
+     */
+    private fun deriveSoKey(dek: ByteArray, certSha: String?): ByteArray =
+        MessageDigest.getInstance("SHA-256")
+            .digest(dek + "cyberarmor-so".toByteArray(Charsets.US_ASCII) +
+                (certSha ?: "").toByteArray(Charsets.US_ASCII))
+
+    /** Reads the app's own native libs under lib/ (every .so except the CyberArmor shell). */
+    private fun readNativeLibs(apk: File): Map<String, ByteArray> {
+        val re = Regex("lib/[^/]+/.+\\.so")
+        val out = LinkedHashMap<String, ByteArray>()
+        ZipFile(apk).use { zip ->
+            val entries = zip.entries()
+            while (entries.hasMoreElements()) {
+                val e = entries.nextElement()
+                if (!e.isDirectory && re.matches(e.name) &&
+                    e.name.substringAfterLast('/') != "libcyberarmor.so"
+                ) {
+                    out[e.name] = zip.getInputStream(e).use { it.readBytes() }
+                }
+            }
+        }
+        return out
+    }
 }

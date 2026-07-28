@@ -86,6 +86,14 @@ data class HardeningConfig(
      * Empty = protect nothing. Wildcards: `*` (non-slash run) and `?` (one non-slash).
      */
     val protectedAssetGlobs: List<String> = emptyList(),
+    /**
+     * B1/B2 SO Protection: encrypt the app's own native libraries under lib/ (every `.so`
+     * except the injected `libcyberarmor.so`). The on-disk copy becomes ciphertext; the shell
+     * decrypts each lib to an anonymous fd and loads it via `android_dlopen_ext` when the app
+     * calls `System.loadLibrary`. The SO key is bound to the signing certificate (anti-theft),
+     * so a lifted `.so` is useless in a differently-signed app.
+     */
+    val protectNativeLibs: Boolean = false,
     /** Directory for intermediate artifacts; a temp dir is used when null. */
     val workDir: File? = null,
     val keepWorkDir: Boolean = false,
