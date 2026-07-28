@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="DejaVu Sans, Arial, sans-serif">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a0e16"/>
+      <stop offset="0.55" stop-color="#0d1424"/>
+      <stop offset="1" stop-color="#0a1a1e"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="shieldFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0f2a33"/>
+      <stop offset="1" stop-color="#0b1720"/>
+    </linearGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="9" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <!-- subtle grid -->
+  <g stroke="#1b2b3a" stroke-width="1" opacity="0.5">
+    <path d="M0 160 H1280 M0 320 H1280 M0 480 H1280"/>
+    <path d="M160 0 V640 M320 0 V640 M480 0 V640 M640 0 V640 M800 0 V640 M960 0 V640 M1120 0 V640"/>
+  </g>
+  <rect width="1280" height="640" fill="none" stroke="url(#accent)" stroke-width="2" opacity="0.35"/>
+
+  <!-- shield emblem -->
+  <g transform="translate(150,320)" filter="url(#glow)">
+    <path d="M0,-150 L120,-105 V10 C120,95 60,150 0,175 C-60,150 -120,95 -120,10 V-105 Z"
+          fill="url(#shieldFill)" stroke="url(#accent)" stroke-width="5"/>
+    <!-- keyhole -->
+    <circle cx="0" cy="-15" r="34" fill="none" stroke="url(#accent)" stroke-width="10"/>
+    <path d="M-11,-2 L-18,60 H18 L11,-2 Z" fill="url(#accent)"/>
+    <!-- CA monogram tick -->
+    <path d="M-52,-70 L-10,-70" stroke="#34d399" stroke-width="6" stroke-linecap="round" opacity="0.7"/>
+  </g>
+
+  <!-- wordmark -->
+  <text x="330" y="250" font-size="96" font-weight="bold" fill="#e8f6f2">Cyber<tspan fill="url(#accent)">Armor</tspan></text>
+  <text x="334" y="312" font-size="29" font-weight="bold" fill="#9fb3c8" letter-spacing="0.5">Android APK Hardening &amp; Reinforcement Toolkit</text>
+
+  <!-- feature chips -->
+  <g font-size="22" fill="#0a0e16" font-weight="bold">
+    <g transform="translate(334,360)">
+      <rect width="202" height="46" rx="23" fill="url(#accent)"/><text x="101" y="30" text-anchor="middle">DEX encryption</text>
+    </g>
+    <g transform="translate(552,360)">
+      <rect width="188" height="46" rx="23" fill="url(#accent)"/><text x="94" y="30" text-anchor="middle">SO protection</text>
+    </g>
+    <g transform="translate(756,360)">
+      <rect width="168" height="46" rx="23" fill="url(#accent)"/><text x="84" y="30" text-anchor="middle">RASP guards</text>
+    </g>
+    <g transform="translate(940,360)">
+      <rect width="176" height="46" rx="23" fill="url(#accent)"/><text x="88" y="30" text-anchor="middle">anti-tamper</text>
+    </g>
+  </g>
+  <g font-size="24" fill="#9fb3c8">
+    <text x="334" y="452">Encrypts DEX / native libs / assets · in-memory loading · anti-debug ·</text>
+    <text x="334" y="486">transparent AssetManager &amp; dlopen hooks · v1+v2+v3 re-signing</text>
+  </g>
+
+  <!-- tech + version -->
+  <text x="334" y="556" font-size="26" font-weight="bold" fill="#5eead4">Kotlin  ·  Spring Boot 4  ·  C++ / NDK</text>
+  <g transform="translate(1084,516)">
+    <rect width="112" height="44" rx="10" fill="none" stroke="url(#accent)" stroke-width="2"/>
+    <text x="56" y="30" text-anchor="middle" font-size="24" font-weight="bold" fill="#e8f6f2">v0.1.0</text>
+  </g>
+</svg>

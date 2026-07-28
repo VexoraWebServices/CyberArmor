@@ -1,3 +1,17 @@
+<p align="center">
+  <img src=".github/banner.png" alt="CyberArmor — Android APK Hardening & Reinforcement Toolkit" width="880">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-34d399"></a>
+  <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white">
+  <img alt="Spring Boot" src="https://img.shields.io/badge/Spring%20Boot-4-6DB33F?logo=springboot&logoColor=white">
+  <img alt="Android NDK" src="https://img.shields.io/badge/Android-NDK%2027-3DDC84?logo=android&logoColor=white">
+  <img alt="Verified on Android 14" src="https://img.shields.io/badge/device%20verified-Android%2014-22d3ee">
+  <a href="https://github.com/VexoraWebServices/CyberArmor/releases/tag/v0.1.0"><img alt="Release" src="https://img.shields.io/badge/release-v0.1.0-blue"></a>
+  <img alt="PRs welcome" src="https://img.shields.io/badge/PRs-welcome-brightgreen">
+</p>
+
 # CyberArmor
 
 **An in-house Android APK hardening / reinforcement toolkit** — the same class of tool as
@@ -47,9 +61,24 @@ runtime. So the project is polyglot by necessity.
 | `shell-native` | C++ / NDK | phone | `libcyberarmor.so` — anti-debug, anti-ptrace, RASP detectors, PLT hooker, transparent asset decryption |
 | `shell-stub` | Java → DEX | phone | `StubApp` bootstrap loader + `CyberArmorAssets` API |
 
-```
-INPUT apk ─► extract DEX ─► AES-256-GCM encrypt ─► patch manifest (→ StubApp)
-          ─► inject stub dex + native shell + payload ─► zipalign ─► apksigner ─► OUTPUT apk
+```mermaid
+flowchart LR
+  A([Input APK]) --> B[Extract DEX]
+  B --> C[AES-256-GCM<br/>encrypt]
+  C --> D[Patch manifest<br/>&rarr; StubApp]
+  D --> E[Inject stub +<br/>native shell + payload]
+  E --> F[zipalign]
+  F --> G[apksigner<br/>v1+v2+v3]
+  G --> H([Hardened APK])
+
+  subgraph RT [on-device at launch]
+    direction LR
+    I[StubApp] --> J[RASP guards]
+    J --> K[Decrypt DEX<br/>in memory]
+    K --> L[Inject into<br/>classloader]
+    L --> M[Run real app]
+  end
+  H -.-> I
 ```
 
 ---
