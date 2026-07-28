@@ -1,0 +1,394 @@
+package com.cyberarmor.stub;
+
+import android.app.Activity;
+import android.app.Application;
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.res.AssetManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.text.TextUtils;
+import android.view.WindowManager;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.InputStream;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Properties;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+import dalvik.system.InMemoryDexClassLoader;
+
+/**
+ * CyberArmor bootstrap Application + runtime self-protection (RASP) enforcer.
+ *
+ * Boot sequence:
+ *   1. load libcyberarmor.so; read assets/cyberarmor.properties (guard flags).
+ *   2. run enabled guards (debug/ptrace/root/emulator/reverse-tools, signature, integrity);
+ *      any hard failure kills the process before decrypted code exists.
+ *   3. decrypt DEX (KEK from native → DEK → payload), inject into the app classloader.
+ *   4. re-create the app's original Application via ActivityThread.
+ *   5. onCreate: apply FLAG_SECURE to all windows if screen-capture prevention is on.
+ */
+public final class StubApp extends Application {
+
+    static { System.loadLibrary("cyberarmor"); }
+
+    private static native boolean nativeAntiDebug();
+    private static native boolean nativeIsRooted();
+    private static native boolean nativeIsEmulator();
+    private static native boolean nativeIsReverseToolPresent();
+    private static native void nativeInstallAntiPtrace();
+    private static native void nativeSuppressLogs();
+    private static native byte[] nativeKek();
+    private static native void nativeRegisterProtectedAsset(String name, byte[] plaintext);
+    private static native boolean nativeInstallAssetHook();
+
+    /** Per-build unique fingerprint (C4); apps may read via StubApp.fingerprint(). */
+    private static volatile String sFingerprint = "";
+    public static String fingerprint() { return sFingerprint; }
+
+    /** Key for D1 protected assets, set after DEK unwrap; used by CyberArmorAssets. */
+    static volatile byte[] sAssetKey;
+
+    private Application realApp;
+    private boolean screenCapturePrevention;
+    private boolean antiHijacking;
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(base);
+        try {
+            Properties g = readProperties(base, "cyberarmor.properties");
+            sFingerprint = g.getProperty("cyberarmor.fingerprint", "");
+            screenCapturePrevention = flag(g, "guard.screenCapturePrevention");
+            antiHijacking = flag(g, "guard.antiHijacking");
+
+            runGuards(base, g);
+
+            byte[] payload = readAsset(base, g.getProperty("cyberarmor.payload", "cyberarmor.payload"));
+            if (flag(g, "guard.fileIntegrityVerification")) {
+                verifyIntegrity(payload, g.getProperty("guard.payloadSha256", ""));
+            }
+
+            List<byte[]> dexBlobs = decryptPayload(payload, nativeKek());
+            injectDex(base, dexBlobs);
+
+            // D1: make protected assets transparent — decrypt and install the AssetManager hook
+            // before app code runs, so the app's own AssetManager.open() sees plaintext.
+            installProtectedAssets(base, g);
+
+            // E8: silence logcat only after guard decisions are made (which may log).
+            if (flag(g, "guard.logSuppression")) nativeSuppressLogs();
+
+            String originalAppClass = g.getProperty("cyberarmor.originalApplication", "");
+            if (originalAppClass != null && !originalAppClass.isEmpty()) {
+                realApp = instantiateRealApp(base, originalAppClass);
+            }
+        } catch (Throwable t) {
+            throw new RuntimeException("CyberArmor bootstrap failed", t);
+        }
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        Application effective = (realApp != null) ? realApp : this;
+        if (screenCapturePrevention || antiHijacking) applyWindowGuards(effective);
+        if (realApp != null) realApp.onCreate();
+    }
+
+    // ---- guards (RASP) ------------------------------------------------------
+
+    private void runGuards(Context ctx, Properties g) {
+        // Detect a pre-attached debugger FIRST, while TracerPid is still clean — installing the
+        // anti-ptrace watcher below sets TracerPid to our own child.
+        if (flag(g, "guard.debuggingDetection") && nativeAntiDebug()) tamper("debugger"); // E1
+        if (flag(g, "guard.antiPtrace")) nativeInstallAntiPtrace();          // B3
+        if (flag(g, "guard.antiReverseTools") && nativeIsReverseToolPresent()) tamper("reverse-tool"); // B4
+        if (flag(g, "guard.rootDetection") && nativeIsRooted()) tamper("root");          // E2
+        if (flag(g, "guard.emulatorDetection") && nativeIsEmulator()) tamper("emulator"); // E3
+        if (flag(g, "guard.doubleOpenDetection") && isDoubleOpen(ctx)) tamper("double-open"); // E4
+        if (flag(g, "guard.accessibilityDetection")) detectAccessibility(ctx);           // E5
+        if (flag(g, "guard.signatureVerification")) verifySignature(ctx, g.getProperty("guard.certSha256", "")); // C2/C1
+    }
+
+    // E4: dual-instance / app-clone containers run the app from a foreign data or apk path.
+    private boolean isDoubleOpen(Context ctx) {
+        try {
+            String pkg = ctx.getPackageName();
+            String dataDir = ctx.getApplicationInfo().dataDir;
+            String sourceDir = ctx.getApplicationInfo().sourceDir;
+            // Legitimate: /data/data/<pkg> or /data/user/<n>/<pkg>. Clones inject another pkg.
+            if (dataDir != null && !dataDir.contains("/" + pkg)) return true;
+            if (sourceDir != null && sourceDir.contains("/data/data/") && !sourceDir.contains(pkg)) return true;
+        } catch (Throwable ignored) { }
+        return false;
+    }
+
+    // E5: report enabled accessibility services (automation vector). Detection + log; a strict
+    // deployment can escalate to tamper() via an allowlist policy.
+    private void detectAccessibility(Context ctx) {
+        try {
+            String enabled = Settings.Secure.getString(
+                    ctx.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (!TextUtils.isEmpty(enabled)) {
+                android.util.Log.w("CyberArmor", "accessibility services active: " + enabled);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    // C2/C1: compare the runtime signing cert SHA-256 to the one baked in at pack time.
+    private void verifySignature(Context ctx, String expectedHex) {
+        if (expectedHex == null || expectedHex.isEmpty()) return;
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            String pkg = ctx.getPackageName();
+            Signature[] sigs;
+            if (Build.VERSION.SDK_INT >= 28) {
+                PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+                sigs = pi.signingInfo.getApkContentsSigners();
+            } else {
+                @SuppressWarnings("deprecation")
+                PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
+                sigs = pi.signatures;
+            }
+            for (Signature s : sigs) {
+                if (sha256Hex(s.toByteArray()).equalsIgnoreCase(expectedHex)) return;
+            }
+        } catch (Throwable t) {
+            tamper("signature-error");
+        }
+        tamper("signature-mismatch");
+    }
+
+    // C3: the decrypted-code payload must match its baked-in hash.
+    private void verifyIntegrity(byte[] payload, String expectedHex) {
+        if (expectedHex == null || expectedHex.isEmpty()) return;
+        if (!sha256Hex(payload).equalsIgnoreCase(expectedHex)) tamper("payload-integrity");
+    }
+
+    private void tamper(String reason) {
+        // Fail closed: never let original code run in a compromised environment.
+        android.util.Log.w("CyberArmor", "guard triggered: " + reason);
+        android.os.Process.killProcess(android.os.Process.myPid());
+        System.exit(1);
+    }
+
+    // E7 screen-capture prevention (FLAG_SECURE) + E6 anti-hijacking (reject obscured touches,
+    // which is how tapjacking/overlay attacks work), applied to every activity window.
+    private void applyWindowGuards(Application app) {
+        final boolean secure = screenCapturePrevention;
+        final boolean hijack = antiHijacking;
+        app.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityCreated(Activity a, Bundle b) {
+                if (secure) {
+                    a.getWindow().setFlags(
+                            WindowManager.LayoutParams.FLAG_SECURE,
+                            WindowManager.LayoutParams.FLAG_SECURE);
+                }
+                if (hijack) {
+                    a.getWindow().getDecorView().setFilterTouchesWhenObscured(true);
+                }
+            }
+            @Override public void onActivityStarted(Activity a) {}
+            @Override public void onActivityResumed(Activity a) {}
+            @Override public void onActivityPaused(Activity a) {}
+            @Override public void onActivityStopped(Activity a) {}
+            @Override public void onActivitySaveInstanceState(Activity a, Bundle b) {}
+            @Override public void onActivityDestroyed(Activity a) {}
+        });
+    }
+
+    // D1: decrypt each protected asset (assets/cyberarmor/enc/<name>) and hand the plaintext to
+    // the native AssetManager hook so app calls to open(<name>) transparently get plaintext.
+    private void installProtectedAssets(Context ctx, Properties g) {
+        String list = g.getProperty("guard.protectedAssets", "");
+        if (list.isEmpty() || sAssetKey == null) return;
+        boolean any = false;
+        for (String name : list.split(",")) {
+            if (name.isEmpty()) continue;
+            try {
+                byte[] enc = readAsset(ctx, "cyberarmor/enc/" + name);
+                byte[] plain = aesGcmDecrypt(sAssetKey, enc);
+                nativeRegisterProtectedAsset(name, plain);
+                any = true;
+            } catch (Throwable t) {
+                android.util.Log.w("CyberArmor", "protected asset failed: " + name);
+            }
+        }
+        if (any) nativeInstallAssetHook();
+    }
+
+    // ---- decryption (mirror of packer-core DexPayload / AesGcm) --------------
+
+    private static List<byte[]> decryptPayload(byte[] payload, byte[] kek) throws Exception {
+        DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(payload));
+        byte[] magic = new byte[4]; in.readFully(magic);            // "CAP1"
+        byte[] wrappedDek = new byte[in.readInt()]; in.readFully(wrappedDek);
+        byte[] body = new byte[in.readInt()]; in.readFully(body);
+
+        byte[] dek = aesGcmDecrypt(kek, wrappedDek);
+        // D1: derive the asset key the packer used = SHA-256(DEK || "cyberarmor-assets").
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        md.update(dek);
+        md.update("cyberarmor-assets".getBytes("US-ASCII"));
+        sAssetKey = md.digest();
+
+        byte[] container = aesGcmDecrypt(dek, body);
+
+        DataInputStream c = new DataInputStream(new java.io.ByteArrayInputStream(container));
+        byte[] cmagic = new byte[4]; c.readFully(cmagic);           // "CADX"
+        int count = c.readInt();
+        List<byte[]> out = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            byte[] dex = new byte[c.readInt()]; c.readFully(dex);
+            out.add(dex);
+        }
+        return out;
+    }
+
+    private static byte[] aesGcmDecrypt(byte[] key, byte[] ivAndCt) throws Exception {
+        byte[] iv = new byte[12];
+        System.arraycopy(ivAndCt, 0, iv, 0, 12);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+        return cipher.doFinal(ivAndCt, 12, ivAndCt.length - 12);
+    }
+
+    // ---- classloader injection ---------------------------------------------
+
+    private static void injectDex(Context ctx, List<byte[]> dexBlobs) throws Exception {
+        ByteBuffer[] buffers = new ByteBuffer[dexBlobs.size()];
+        for (int i = 0; i < dexBlobs.size(); i++) buffers[i] = ByteBuffer.wrap(dexBlobs.get(i));
+
+        ClassLoader appLoader = ctx.getClassLoader();
+        InMemoryDexClassLoader decrypted = new InMemoryDexClassLoader(buffers, appLoader.getParent());
+
+        Object appElements = dexElements(appLoader);
+        Object newElements = dexElements(decrypted);
+        Object merged = concat(appElements, newElements);
+
+        Object appPathList = pathList(appLoader);
+        Field elementsField = appPathList.getClass().getDeclaredField("dexElements");
+        elementsField.setAccessible(true);
+        elementsField.set(appPathList, merged);
+    }
+
+    private static Object pathList(ClassLoader loader) throws Exception {
+        Field f = Class.forName("dalvik.system.BaseDexClassLoader").getDeclaredField("pathList");
+        f.setAccessible(true);
+        return f.get(loader);
+    }
+
+    private static Object dexElements(ClassLoader loader) throws Exception {
+        Object pathList = pathList(loader);
+        Field f = pathList.getClass().getDeclaredField("dexElements");
+        f.setAccessible(true);
+        return f.get(pathList);
+    }
+
+    private static Object concat(Object a, Object b) {
+        int la = Array.getLength(a), lb = Array.getLength(b);
+        Object merged = Array.newInstance(a.getClass().getComponentType(), la + lb);
+        System.arraycopy(a, 0, merged, 0, la);
+        System.arraycopy(b, 0, merged, la, lb);
+        return merged;
+    }
+
+    // ---- real Application re-creation via ActivityThread -------------------
+
+    @SuppressWarnings("unchecked")
+    private Application instantiateRealApp(Context base, String className) throws Exception {
+        Class<?> realClass = base.getClassLoader().loadClass(className);
+        Application app = (Application) realClass.newInstance();
+
+        Object activityThread = currentActivityThread();
+        Object boundData = field(activityThread, "mBoundApplication");
+        Object loadedApk = field(boundData, "info");                 // LoadedApk
+
+        Method attach = Application.class.getDeclaredMethod("attach", Context.class);
+        attach.setAccessible(true);
+        attach.invoke(app, base);
+
+        setField(loadedApk, "mApplication", app);
+        setField(activityThread, "mInitialApplication", app);
+
+        List<Application> all = (List<Application>) field(activityThread, "mAllApplications");
+        all.remove(this);
+        all.add(app);
+        return app;
+    }
+
+    private static Object currentActivityThread() throws Exception {
+        Class<?> at = Class.forName("android.app.ActivityThread");
+        Method m = at.getMethod("currentActivityThread");
+        return m.invoke(null);
+    }
+
+    private static Object field(Object obj, String name) throws Exception {
+        Field f = findField(obj.getClass(), name);
+        f.setAccessible(true);
+        return f.get(obj);
+    }
+
+    private static void setField(Object obj, String name, Object value) throws Exception {
+        Field f = findField(obj.getClass(), name);
+        f.setAccessible(true);
+        f.set(obj, value);
+    }
+
+    private static Field findField(Class<?> cls, String name) throws NoSuchFieldException {
+        for (Class<?> c = cls; c != null; c = c.getSuperclass()) {
+            try { return c.getDeclaredField(name); } catch (NoSuchFieldException ignored) { }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    // ---- helpers ------------------------------------------------------------
+
+    private static boolean flag(Properties p, String key) {
+        return "true".equalsIgnoreCase(p.getProperty(key, "false"));
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(bytes);
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte x : d) sb.append(Character.forDigit((x >> 4) & 0xF, 16))
+                               .append(Character.forDigit(x & 0xF, 16));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static Properties readProperties(Context ctx, String name) throws Exception {
+        Properties p = new Properties();
+        try (InputStream in = ctx.getAssets().open(name)) { p.load(in); }
+        return p;
+    }
+
+    private static byte[] readAsset(Context ctx, String name) throws Exception {
+        AssetManager am = ctx.getAssets();
+        try (InputStream in = am.open(name)) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+            return bos.toByteArray();
+        }
+    }
+}

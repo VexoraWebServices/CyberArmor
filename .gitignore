@@ -1,0 +1,20 @@
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+local.properties
+*.iml
+.idea/
+.kotlin/
+# native build outputs
+shell-native/build/
+shell-native/.cxx/
+shell-stub/build/
+# working dirs / hardened output
+/work/
+/out/
+*.keystore
+*.jks
+*.apk
+# proprietary sample APKs / private test fixtures — do not publish
+no-production-apk/
+pre-producted-apk/

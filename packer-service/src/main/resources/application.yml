@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: cyberarmor
+  servlet:
+    multipart:
+      max-file-size: 512MB
+      max-request-size: 512MB
+
+server:
+  port: 8080
+
+cyberarmor:
+  # Build these first:
+  #   shell-stub/build-stub.sh    -> stub-dex path
+  #   shell-native/build-native.sh -> per-ABI libcyberarmor.so
+  stub-dex: shell-stub/build/classes.dex
+  native-shells:
+    arm64-v8a: shell-native/build/arm64-v8a/libcyberarmor.so
+    armeabi-v7a: shell-native/build/armeabi-v7a/libcyberarmor.so
+  work-root: work/service
+  signing:
+    enabled: false
+    keystore: keys/cyberarmor.jks
+    keystore-password: changeit
+    key-alias: cyberarmor
+    key-password: changeit
+
+logging:
+  level:
+    com.cyberarmor: INFO
