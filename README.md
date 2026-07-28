@@ -9,8 +9,10 @@ decompilation, repackaging, and runtime tampering.
 Runtime-validated on a real device (Redmi, Android 14, arm64): a hardened app boots through the
 stub, decrypts its DEX in memory, and runs identically to the original.
 
-- **Feature status & roadmap:** [`FEATURES.md`](FEATURES.md)
+- **Per-feature documentation:** [`docs/`](docs/README.md)
+- **Feature status matrix:** [`FEATURES.md`](FEATURES.md)
 - **360 Jiagu analysis & sample-APK audit:** [`JIAGU-ANALYSIS.md`](JIAGU-ANALYSIS.md)
+- **Roadmap:** [see below](#roadmap)
 
 ---
 
@@ -25,8 +27,9 @@ stub, decrypts its DEX in memory, and runs identically to the original.
 7. [REST service](#rest-service)
 8. [How it works](#how-it-works)
 9. [Verifying on a device](#verifying-on-a-device)
-10. [Limitations & caveats](#limitations--caveats)
-11. [Legal](#legal)
+10. [Roadmap](#roadmap)
+11. [Limitations & caveats](#limitations--caveats)
+12. [Legal](#legal)
 
 ---
 
@@ -255,6 +258,36 @@ adb logcat | grep -i CyberArmor        # guard/init messages (unless --log-suppr
 With `--protection default`/`strict`, `FLAG_SECURE` is on, so **screenshots of the app appear
 black** — that is screen-capture prevention working, not a bug. Build with `--protection none`
 if you need to screenshot the UI.
+
+---
+
+## Roadmap
+
+Detailed status per feature lives in [`FEATURES.md`](FEATURES.md); each shipped feature has a
+page under [`docs/`](docs/README.md). The program is organized in phases:
+
+### ✅ Phase 1 — Packer MVP (done)
+DEX AES-256-GCM encryption + in-memory loading, surgical binary-AXML manifest repoint,
+raw-zip repackaging (resources never re-encoded), `zipalign` + `apksigner` (v1+v2+v3).
+
+### ✅ Phase 2 — Integrity + core RASP (done)
+Signature verification (anti-repackaging), file-integrity check, unique per-build fingerprint,
+anti-debug, anti-Frida/Xposed, `FLAG_SECURE` screen-capture prevention, anti-hijacking.
+
+### ✅ Phase 3 — Assets, runtime guards & hooking (done)
+Transparent asset encryption (native `AssetManager` hook), root/emulator/double-open/accessibility
+detection (opt-in), ART-safe anti-ptrace (opt-in), PLT/GOT hooker, log-leak prevention.
+
+### ⬜ Phase 3b — Heavy obfuscation (next)
+- **String encryption (A2)** — DEX-instruction rewrite: `const-string` → decrypt call.
+- **SO protection / anti-theft (B1/B2)** — encrypt the app's own `.so`; native in-memory loader (`memfd` + `android_dlopen_ext`), bound to the signing cert.
+- **Local files protection (D2)** — runtime encryption for app-private storage / SharedPreferences.
+- **Transparent asset hook hardening** — multi-Android-version validation of the libandroidfw ABI coupling.
+
+### 🧊 Phase 4 — VMP tier (long-horizon R&D)
+DEX VMP, lifecycle/registered-class VMP, Dex2C, QDEX, Dex Shadow, full/custom VMP, and
+memory-tamper detection (code-section checksums). These require a custom bytecode VM and/or
+native code generation — see [`docs/roadmap.md`](docs/roadmap.md).
 
 ---
 
