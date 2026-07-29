@@ -330,8 +330,10 @@ native code generation — see [`docs/roadmap.md`](docs/roadmap.md).
   symbols by name and no-ops safely if they're absent, but re-validate per major Android version.
 - **`--anti-ptrace` disables native crash tombstones** (via `PR_SET_DUMPABLE(0)`). Leave it off
   if the app ships an NDK crash reporter.
-- **The scaffold KEK is a placeholder** shared with the native shell. For production, bake a
-  unique per-build KEK into a freshly compiled shell (see `shell-native/README.md`).
+- **Master key (KEK):** unique per build, patched into the native shell at hardening time and
+  used only in native (it never appears in the DEX/Java). The per-build DEX key is unwrapped in
+  native; the bulk DEX decrypt stays on Java's hardware-accelerated AES to avoid a main-thread
+  stall on large apps.
 - The advanced VMP / Dex2C / string-encryption tier is not implemented — see `FEATURES.md`.
 
 ---

@@ -30,14 +30,30 @@
 #include <sys/system_properties.h>
 #include <android/log.h>
 #include <android/dlext.h>
+#include "ca_crypto.h"
 
 #define LOG_TAG "CyberArmor"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
+// Per-build KEK, patched into this .so by the packer at hardening time. Layout:
+// [16-byte magic marker][32-byte KEK]. The packer finds the marker and overwrites the 32 bytes
+// with a fresh random key for each build, so no two hardened APKs share a master key and the KEK
+// never appears in the DEX/Java. `volatile` + a runtime read keep the bytes in the file, patchable.
+__attribute__((used, aligned(16)))
+volatile uint8_t g_kekBlob[48] = {
+    0xCA, 0x1B, 0x0B, 0x1E, 0x5E, 0xC0, 0xDE, 0x4B, 0x45, 0x4B, 0x21, 0x76, 0x31, 0x00, 0xA5, 0x5A,
+    // 32-byte placeholder KEK (overwritten per build):
+    0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,0x88,0x99,0xAA,0xBB,0xCC,0xDD,0xEE,0xFF,
+    0x0F,0x1E,0x2D,0x3C,0x4B,0x5A,0x69,0x78,0x87,0x96,0xA5,0xB4,0xC3,0xD2,0xE1,0xF0};
+
 namespace {
 
-constexpr int KEK_LEN = 32; // must match DexPayload.DEFAULT_KEK: byte[i] = 0x41 + (i % 26)
+constexpr int KEK_LEN = 32;
+
+void loadKek(uint8_t out[32]) {
+    for (int i = 0; i < 32; ++i) out[i] = g_kekBlob[16 + i]; // skip 16-byte magic marker
+}
 
 bool fileExists(const char* path) {
     return access(path, F_OK) == 0;
@@ -477,13 +493,25 @@ Java_com_cyberarmor_stub_StubApp_nativeInstallSoHook(JNIEnv*, jclass) {
     return JNI_TRUE;
 }
 
+// Unwrap the wrapped DEX key using the per-build baked KEK. The KEK never crosses into Java;
+// only the returned (already per-build-random) DEK does, which Java uses for the fast bulk decrypt.
 JNIEXPORT jbyteArray JNICALL
-Java_com_cyberarmor_stub_StubApp_nativeKek(JNIEnv* env, jclass) {
-    jbyte kek[KEK_LEN];
-    for (int i = 0; i < KEK_LEN; ++i) kek[i] = static_cast<jbyte>(0x41 + (i % 26));
-    jbyteArray out = env->NewByteArray(KEK_LEN);
-    env->SetByteArrayRegion(out, 0, KEK_LEN, kek);
-    return out;
+Java_com_cyberarmor_stub_StubApp_nativeUnwrapDek(JNIEnv* env, jclass, jbyteArray wrapped) {
+    jsize n = env->GetArrayLength(wrapped);
+    if (n < 12 + 16) return nullptr;
+    std::vector<uint8_t> in(static_cast<size_t>(n));
+    env->GetByteArrayRegion(wrapped, 0, n, reinterpret_cast<jbyte*>(in.data()));
+
+    uint8_t kek[KEK_LEN]; loadKek(kek);
+    size_t outLen = static_cast<size_t>(n) - 12 - 16;
+    std::vector<uint8_t> out(outLen);
+    bool ok = ca::aes256_gcm_decrypt(kek, in.data(), in.size(), out.data());
+    memset(kek, 0, sizeof(kek));
+    if (!ok) { LOGW("DEK unwrap failed (bad KEK or tampered payload)"); return nullptr; }
+
+    jbyteArray res = env->NewByteArray(static_cast<jsize>(outLen));
+    env->SetByteArrayRegion(res, 0, static_cast<jsize>(outLen), reinterpret_cast<jbyte*>(out.data()));
+    return res;
 }
 
 } // extern "C"

@@ -61,8 +61,8 @@ adb logcat | grep -i CyberArmor                     # "asset hook installed (tra
   Android version**.
 - If the hook fails to install, the transparent path is unavailable — use the explicit
   `CyberArmorAssets` API, which does not depend on `libandroidfw` internals.
-- Confidentiality rests on the DEK-derived asset key, which is only as strong as the KEK — and the
-  scaffold KEK is a placeholder (see [DEX encryption](dex-encryption.md)).
+- Confidentiality rests on the DEK-derived asset key, which is only as strong as the KEK — now a
+  unique per-build key baked into the native shell (see [DEX encryption](dex-encryption.md)).
 
 ## Related
 

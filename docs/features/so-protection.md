@@ -43,7 +43,8 @@ Build: `unzip -p app-hardened.apk lib/arm64-v8a/<lib>.so | head -c4 | xxd` shows
 - The on-disk `.so` must still *exist* (as ciphertext) so `ClassLoader.findLibrary` succeeds — its
   contents are never parsed as ELF (loading is redirected to the memfd).
 - Relies on the [custom-Application swap](repackaging-prevention.md) and DEX injection being in
-  place first. The scaffold KEK caveat from [DEX encryption](dex-encryption.md) applies.
+  place first. The SO key derives from the DEK, which is unwrapped in native from a per-build KEK
+  (see [DEX encryption](dex-encryption.md)).
 
 ## Related
 [DEX encryption](dex-encryption.md) · [Assets protection](assets-protection.md) ·

@@ -53,7 +53,7 @@ public final class StubApp extends Application {
     private static native boolean nativeIsReverseToolPresent();
     private static native void nativeInstallAntiPtrace();
     private static native void nativeSuppressLogs();
-    private static native byte[] nativeKek();
+    private static native byte[] nativeUnwrapDek(byte[] wrapped);
     private static native void nativeRegisterProtectedAsset(String name, byte[] plaintext);
     private static native boolean nativeInstallAssetHook();
     private static native void nativeRegisterProtectedSo(String name, byte[] plaintext);
@@ -88,7 +88,7 @@ public final class StubApp extends Application {
                 verifyIntegrity(payload, g.getProperty("guard.payloadSha256", ""));
             }
 
-            List<byte[]> dexBlobs = decryptPayload(payload, nativeKek());
+            List<byte[]> dexBlobs = decryptPayload(payload);
             injectDex(base, dexBlobs);
 
             // D1: make protected assets transparent — decrypt and install the AssetManager hook
@@ -316,13 +316,15 @@ public final class StubApp extends Application {
 
     // ---- decryption (mirror of packer-core DexPayload / AesGcm) --------------
 
-    private static List<byte[]> decryptPayload(byte[] payload, byte[] kek) throws Exception {
+    private static List<byte[]> decryptPayload(byte[] payload) throws Exception {
         DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(payload));
         byte[] magic = new byte[4]; in.readFully(magic);            // "CAP1"
         byte[] wrappedDek = new byte[in.readInt()]; in.readFully(wrappedDek);
         byte[] body = new byte[in.readInt()]; in.readFully(body);
 
-        byte[] dek = aesGcmDecrypt(kek, wrappedDek);
+        // The KEK stays inside the native shell (baked per build); it unwraps the DEK for us.
+        byte[] dek = nativeUnwrapDek(wrappedDek);
+        if (dek == null) throw new IllegalStateException("DEK unwrap failed");
         sDek = dek;
         // D1: derive the asset key the packer used = SHA-256(DEK || "cyberarmor-assets").
         MessageDigest md = MessageDigest.getInstance("SHA-256");

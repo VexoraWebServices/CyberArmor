@@ -3,6 +3,7 @@ package com.cyberarmor.core
 import com.cyberarmor.core.axml.BinaryXml
 import com.cyberarmor.core.crypto.AesGcm
 import com.cyberarmor.core.crypto.DexPayload
+import com.cyberarmor.core.crypto.ShellPatcher
 import com.cyberarmor.core.sign.ApkSignerTool
 import com.cyberarmor.core.sign.CertFingerprint
 import com.cyberarmor.core.steps.ApkRepackager
@@ -26,7 +27,6 @@ import java.util.zip.ZipFile
  */
 class HardeningPipeline(
     private val sdk: AndroidSdk = AndroidSdk.locate(),
-    private val kek: ByteArray = DexPayload.DEFAULT_KEK,
 ) {
     private val repackager = ApkRepackager()
     private val signer = ApkSignerTool(sdk)
@@ -50,10 +50,12 @@ class HardeningPipeline(
                 "${dexBlobs.size} dex, ${dexBlobs.sumOf { it.size }} bytes",
             )
 
-            // 2. Encrypt the DEX into the payload container.
+            // 2. Encrypt the DEX into the payload container. A fresh random KEK per build is baked
+            // into the shell (below); the DEK is wrapped with it.
+            val kek = AesGcm.newKey()
             val dek = AesGcm.newKey()
             val payload = DexPayload.pack(dexBlobs, dek, kek)
-            steps += StepReport("encrypt", "AES-256-GCM, payload=${payload.size} bytes")
+            steps += StepReport("encrypt", "AES-256-GCM, per-build KEK, payload=${payload.size} bytes")
 
             // 2b. D1 Assets Files Protection: encrypt matching assets with a DEK-derived key.
             val assetKey = deriveAssetKey(dek)
@@ -141,7 +143,8 @@ class HardeningPipeline(
                 putAll(encAssets)
             }
             val stored = config.nativeShells.mapKeys { (abi, _) -> "lib/$abi/libcyberarmor.so" }
-                .mapValues { (_, so) -> so.readBytes() } + soStored // encrypted app libs replace originals
+                .mapValues { (_, so) -> ShellPatcher.patch(so.readBytes(), kek) } + // bake per-build KEK
+                soStored // encrypted app libs replace originals
 
             val unsigned = work.resolve("hardened-unsigned.apk")
             repackager.repackage(

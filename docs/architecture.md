@@ -76,9 +76,9 @@ At runtime the stub calls `nativeKek()` to obtain the KEK, unwraps the DEK, then
 body. The **asset key** is derived as `SHA-256(DEK || "cyberarmor-assets")` on both sides
 (`HardeningPipeline.deriveAssetKey` / `StubApp.decryptPayload`).
 
-> **The scaffold KEK is a placeholder.** `DexPayload.DEFAULT_KEK` is `byte[i] = 0x41 + (i%26)`,
-> hardcoded to match the native `nativeKek()`. It is **not a secret as shipped** — production
-> must bake a unique per-build KEK into a freshly compiled shell. See
+> **The KEK is unique per build and native-only.** `HardeningPipeline` generates a random KEK per
+> run; `ShellPatcher` bakes it into a marker in `libcyberarmor.so`. The shell unwraps the DEX key
+> with it (`nativeUnwrapDek`) so the master key never enters the DEX/Java. See
 > [DEX encryption](features/dex-encryption.md).
 
 ## Related

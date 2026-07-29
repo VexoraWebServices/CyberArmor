@@ -50,14 +50,14 @@ on Redmi, Android 14, arm64.
 
 ## Caveats / limitations
 
-- **The scaffold KEK is a placeholder.** `DexPayload.DEFAULT_KEK` = `byte[i] = 0x41 + (i%26)` and
-  is hardcoded to match the native `nativeKek()`. It is **not a secret as shipped** — anyone with
-  the source can unwrap the DEK. Production must bake a unique per-build KEK into a freshly
-  compiled shell (see `shell-native/README.md`).
-- The DEX is decrypted into memory; a runtime attacker who can dump process memory after boot can
-  still recover it (runtime dump-guard A12 and VMP tiers are roadmap — see [roadmap](../roadmap.md)).
-- Decryption currently happens in Java (the stub), not native. Moving AES into the shell is on the
-  roadmap.
+- **Master key (KEK) is per-build and native-only.** `HardeningPipeline` generates a fresh random
+  KEK for every hardening run and `ShellPatcher` bakes it into a marker in `libcyberarmor.so`; two
+  hardened APKs never share a KEK, and it never appears in the DEX/Java. The wrapped DEX key is
+  unwrapped inside the shell (`nativeUnwrapDek`, native AES-256-GCM in `ca_crypto.h`).
+- The bulk DEX decrypt still runs in Java (hardware-accelerated AES) using the native-unwrapped
+  DEK — a deliberate trade to avoid a multi-second main-thread stall on large apps (e.g. a 74 MB
+  payload). A runtime attacker who dumps process memory after boot can still recover the DEK/DEX
+  (runtime dump-guard A12 and VMP tiers are roadmap — see [roadmap](../roadmap.md)).
 
 ## Related
 

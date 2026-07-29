@@ -35,7 +35,7 @@ is the `packer-cli` module (✅).
 
 | # | Feature | Status | Module | Notes |
 |---|---------|--------|--------|-------|
-| A1 | **DEX File Encryption** | ✅ | packer-core + stub | AES-256-GCM payload, in-memory load |
+| A1 | **DEX File Encryption** | ✅ | packer-core + native + stub | AES-256-GCM payload, in-memory load. **Per-build KEK** baked into the shell (`ShellPatcher`), unwrapped in native (`nativeUnwrapDek`, `ca_crypto.h`) — master key never in DEX/Java. Device-verified on a 74 MB / 21-DEX app |
 | A2 | **String Encryption** | ⬜ | packer-core (DEX transform) | rewrite const-string → decrypt call |
 | A3 | **Dex VMP Protection** | 🧊 | packer-core + native VM | method bytecode → custom VM |
 | A4 | **Lifecycle Methods VMP** | 🧊 | packer-core + native VM | protect onCreate/onResume/… |

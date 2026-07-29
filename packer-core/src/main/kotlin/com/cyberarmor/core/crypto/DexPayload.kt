@@ -73,8 +73,9 @@ object DexPayload {
     }
 
     /**
-     * Placeholder KEK for the scaffold — 32 bytes, shared with the native shell's default.
-     * Replace with per-build key injection before shipping. NOT a secret as-is.
+     * Fixed reference KEK used only by unit tests for deterministic round-trips. Production uses a
+     * fresh random KEK per build ([HardeningPipeline] generates it and [ShellPatcher] bakes it into
+     * the native shell); this constant is never used to harden a real APK.
      */
     val DEFAULT_KEK: ByteArray = ByteArray(32) { (0x41 + (it % 26)).toByte() }
 }
