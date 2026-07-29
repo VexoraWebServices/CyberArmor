@@ -312,8 +312,11 @@ detection (opt-in), ART-safe anti-ptrace (opt-in), PLT/GOT hooker, log-leak prev
 - ✅ **SO protection / anti-theft (B1/B2)** — encrypt the app's own `.so`; native in-memory
   loader (`memfd` + `android_dlopen_ext` hook), bound to the signing cert. Device-verified
   (`--protect-so`). Also landed: a robust custom-Application swap (Hilt/Dagger apps).
+- ✅ **Local files protection (D2)** — `CyberArmorStorage` API: AES-256-GCM encrypted files +
+  preferences under the app's private dir, key bound to the per-build DEX key. Device-verified.
+- ✅ **Per-build KEK + native master-key crypto** — unique KEK baked into the shell per build,
+  DEK unwrapped in native (`ca_crypto.h`); the master key never enters the DEX/Java.
 - ⬜ **String encryption (A2)** — DEX-instruction rewrite: `const-string` → decrypt call.
-- ⬜ **Local files protection (D2)** — runtime encryption for app-private storage / SharedPreferences.
 - ⬜ **Transparent asset/SO hook hardening** — multi-Android-version validation of the libandroidfw ABI coupling.
 
 ### 🧊 Phase 4 — VMP tier (long-horizon R&D)

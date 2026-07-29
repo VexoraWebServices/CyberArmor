@@ -73,7 +73,7 @@ is the `packer-cli` module (✅).
 | # | Feature | Status | Module | Notes |
 |---|---------|--------|--------|-------|
 | D1 | **Assets Files Protection** | ✅ | packer-core + stub + native | **transparent**: encrypt globbed assets; native hook of `AssetManager.nativeOpenAsset` serves decrypted bytes via memfd + `Asset::createFromFd`, else delegates to `AssetManager2::Open`. Device-verified: app opens encrypted `live.json` unmodified |
-| D2 | **Local Files Protection** | ⬜ | runtime lib | encrypt app private files/SharedPrefs |
+| D2 | **Local Files Protection** | ✅ | stub API | `CyberArmorStorage`: AES-256-GCM encrypted files + key-value prefs under `filesDir/cyberarmor-secure/`; key derived from the per-build DEX key (bound to the app). Opt-in API (safe — no SQLite/mmap corruption). Device-verified: on-disk ciphertext, round-trip PASS |
 
 ## E. Runtime environment (RASP)
 
@@ -106,5 +106,5 @@ is the `packer-cli` module (✅).
 3. **Phase 3 — Assets & runtime guards (this batch):** D1, E4, E5, E6, E8. ✅
 4. **Phase 3b — heavy obfuscation (next, needs device testing):**
    A2 String Encryption (DEX-instruction rewrite), B1/B2 SO Protection (native loader hook),
-   D2 Local Files Protection. ⬜
+   D2 Local Files Protection. ✅
 5. **Phase 4 — VMP tier (long R&D):** A3–A10, A12 dump-guard, C5. 🧊

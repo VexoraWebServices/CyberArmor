@@ -61,6 +61,7 @@ protection (`--protect-asset`) is independent of the profile.
 | Doc | Description |
 |-----|-------------|
 | [Assets protection (D1)](features/assets-protection.md) | Transparent asset decryption via a native `nativeOpenAsset` hook + `CyberArmorAssets` API |
+| [Local files protection (D2)](features/local-files-protection.md) | `CyberArmorStorage`: AES-256-GCM encrypted files + preferences, key bound to the per-build DEX key |
 
 ### Runtime environment (RASP)
 

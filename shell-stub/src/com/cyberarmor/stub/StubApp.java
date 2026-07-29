@@ -296,6 +296,20 @@ public final class StubApp extends Application {
         return "";
     }
 
+    /** D2: per-app local-storage key derived from the (native-unwrapped) DEX key. Null until boot. */
+    static byte[] storageKey() {
+        byte[] dek = sDek;
+        if (dek == null) return null;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            md.update(dek);
+            md.update("cyberarmor-storage".getBytes("US-ASCII"));
+            return md.digest();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private static byte[] deriveKey(byte[] dek, String label, String certSha) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
         md.update(dek);
