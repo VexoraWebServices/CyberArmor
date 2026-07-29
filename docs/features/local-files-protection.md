@@ -27,7 +27,14 @@ AES-256-GCM (`IV(12) ‖ ct ‖ tag`).
 ## How to enable
 Call the API from your app. The class is provided at runtime by the shell (it ships in the stub
 DEX and resolves through the app classloader); compile against it as a provided/`compileOnly`
-dependency. Example:
+dependency — build the jar with `shell-stub/build-jar.sh` (produces `cyberarmor-runtime.jar`) or
+download it from the [GitHub release](https://github.com/VexoraWebServices/CyberArmor/releases):
+
+```gradle
+dependencies { compileOnly files("libs/cyberarmor-runtime.jar") }  // NOT implementation — provided at runtime
+```
+
+Example:
 
 ```java
 CyberArmorStorage.writeFile(ctx, "token.bin", tokenBytes);

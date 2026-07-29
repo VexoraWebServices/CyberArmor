@@ -23,6 +23,10 @@ decompilation, repackaging, and runtime tampering.
 Runtime-validated on a real device (Redmi, Android 14, arm64): a hardened app boots through the
 stub, decrypts its DEX in memory, and runs identically to the original.
 
+<p align="center">
+  <img src=".github/demo.gif" alt="CyberArmor hardening a real APK, then running it on-device with data encrypted at rest" width="820">
+</p>
+
 - **Per-feature documentation:** [`docs/`](docs/README.md)
 - **Feature status matrix:** [`FEATURES.md`](FEATURES.md)
 - **360 Jiagu analysis & sample-APK audit:** [`JIAGU-ANALYSIS.md`](JIAGU-ANALYSIS.md)
