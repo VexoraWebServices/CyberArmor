@@ -3,6 +3,8 @@ package com.cyberarmor.core.crypto
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 
 /**
  * Encrypted container for the original DEX files.
@@ -11,7 +13,7 @@ import java.io.DataOutputStream
  * ```
  *   magic   : 4 bytes  = "CAP1"
  *   wrapDek : int len + bytes   -> DEK (data key) wrapped with the KEK via AES-GCM
- *   body    : int len + bytes   -> AES-GCM(DEK) over the plaintext DEX container below
+ *   body    : int len + bytes   -> AES-GCM(DEK) over the DEFLATE-compressed DEX container below
  * ```
  * Plaintext DEX container (before encryption):
  * ```
@@ -41,7 +43,9 @@ object DexPayload {
         }.toByteArray()
 
         val wrappedDek = AesGcm.encrypt(kek, dek)
-        val body = AesGcm.encrypt(dek, container)
+        // Compress BEFORE encrypting — ciphertext is incompressible, so deflating the payload in the
+        // zip afterwards would do nothing. This keeps the hardened APK close to the original size.
+        val body = AesGcm.encrypt(dek, deflate(container))
 
         return ByteArrayOutputStream().also { bos ->
             DataOutputStream(bos).use { d ->
@@ -61,7 +65,7 @@ object DexPayload {
             val body = ByteArray(d.readInt()).also(d::readFully)
 
             val dek = AesGcm.decrypt(kek, wrappedDek)
-            val container = AesGcm.decrypt(dek, body)
+            val container = inflate(AesGcm.decrypt(dek, body))
 
             DataInputStream(container.inputStream()).use { c ->
                 val cmagic = ByteArray(4).also(c::readFully)
@@ -70,6 +74,30 @@ object DexPayload {
                 return (0 until count).map { ByteArray(c.readInt()).also(c::readFully) }
             }
         }
+    }
+
+    private fun deflate(data: ByteArray): ByteArray {
+        val d = Deflater(Deflater.BEST_COMPRESSION)
+        d.setInput(data); d.finish()
+        val out = ByteArrayOutputStream(data.size / 2)
+        val buf = ByteArray(64 * 1024)
+        while (!d.finished()) out.write(buf, 0, d.deflate(buf))
+        d.end()
+        return out.toByteArray()
+    }
+
+    private fun inflate(data: ByteArray): ByteArray {
+        val inf = Inflater()
+        inf.setInput(data)
+        val out = ByteArrayOutputStream(data.size * 2)
+        val buf = ByteArray(64 * 1024)
+        while (!inf.finished()) {
+            val n = inf.inflate(buf)
+            if (n == 0 && inf.needsInput()) break
+            out.write(buf, 0, n)
+        }
+        inf.end()
+        return out.toByteArray()
     }
 
     /**

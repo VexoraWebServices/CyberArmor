@@ -346,7 +346,7 @@ public final class StubApp extends Application {
         md.update("cyberarmor-assets".getBytes("US-ASCII"));
         sAssetKey = md.digest();
 
-        byte[] container = aesGcmDecrypt(dek, body);
+        byte[] container = inflate(aesGcmDecrypt(dek, body));
 
         DataInputStream c = new DataInputStream(new java.io.ByteArrayInputStream(container));
         byte[] cmagic = new byte[4]; c.readFully(cmagic);           // "CADX"
@@ -357,6 +357,20 @@ public final class StubApp extends Application {
             out.add(dex);
         }
         return out;
+    }
+
+    private static byte[] inflate(byte[] data) throws Exception {
+        java.util.zip.Inflater inf = new java.util.zip.Inflater();
+        inf.setInput(data);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(data.length * 2);
+        byte[] buf = new byte[65536];
+        while (!inf.finished()) {
+            int n = inf.inflate(buf);
+            if (n == 0 && inf.needsInput()) break;
+            out.write(buf, 0, n);
+        }
+        inf.end();
+        return out.toByteArray();
     }
 
     private static byte[] aesGcmDecrypt(byte[] key, byte[] ivAndCt) throws Exception {
@@ -374,16 +388,27 @@ public final class StubApp extends Application {
         for (int i = 0; i < dexBlobs.size(); i++) buffers[i] = ByteBuffer.wrap(dexBlobs.get(i));
 
         ClassLoader appLoader = ctx.getClassLoader();
-        InMemoryDexClassLoader decrypted = new InMemoryDexClassLoader(buffers, appLoader.getParent());
-
-        Object appElements = dexElements(appLoader);
-        Object newElements = dexElements(decrypted);
-        Object merged = concat(appElements, newElements);
-
         Object appPathList = pathList(appLoader);
         Field elementsField = appPathList.getClass().getDeclaredField("dexElements");
         elementsField.setAccessible(true);
-        elementsField.set(appPathList, merged);
+        Object appElements = elementsField.get(appPathList);
+
+        Object newElements;
+        try {
+            // API 27+: build in-memory dex Elements NOT owned by a separate classloader, so the
+            // dex binds only to the app loader on first class load (avoids the ART error
+            // "register dex file with multiple class loaders").
+            Method make = Class.forName("dalvik.system.DexPathList")
+                    .getDeclaredMethod("makeInMemoryDexElements", ByteBuffer[].class, List.class);
+            make.setAccessible(true);
+            newElements = make.invoke(null, buffers, new ArrayList<java.io.IOException>());
+        } catch (NoSuchMethodException e) {
+            // Older fallback: splice a helper loader's elements (single-loader restriction is laxer).
+            InMemoryDexClassLoader decrypted = new InMemoryDexClassLoader(buffers, appLoader.getParent());
+            newElements = dexElements(decrypted);
+        }
+
+        elementsField.set(appPathList, concat(appElements, newElements));
     }
 
     private static Object pathList(ClassLoader loader) throws Exception {

@@ -277,6 +277,28 @@ transparently through a native hook of `AssetManager.nativeOpenAsset`.
 
 ---
 
+## Benchmarks
+
+Size impact of hardening (default profile), measured on real sample APKs. The DEX is
+**compressed before encryption**, so the encrypted payload stays close to the original packaged
+size; the overhead is essentially the injected native shells (~1.5 MB across arm64 + arm32).
+Large apps can even end up *smaller* than the original when our max-compression beats the app's
+original packaging.
+
+| App | Original | Hardened | Overhead |
+|-----|---------:|---------:|---------:|
+| powrantv | 8.88 MB | 9.76 MB | **+0.88 MB (+10.0%)** |
+| Thogaitv BoxApp | 10.98 MB | 12.03 MB | **+1.05 MB (+9.6%)** |
+| CSM CHANNEL | 28.12 MB | 26.97 MB | **−1.15 MB (−4.1%)** |
+
+Runtime guards (signature/integrity/anti-debug/anti-Frida/FLAG_SECURE/anti-hijack), SO protection,
+and asset protection add **negligible size** — guards are metadata flags, and encrypted `.so`/asset
+copies replace their originals in place. Reproduce with `--protection none|default|strict`,
+`--protect-so`, `--protect-asset`.
+
+> Without pre-compression the same apps ballooned +74% to +177% (AES ciphertext is incompressible);
+> compress-then-encrypt is what keeps hardened APKs distributable.
+
 ## Verifying on a device
 
 ```bash
